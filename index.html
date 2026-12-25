@@ -58791,6 +58791,490 @@ const TreeSizeScalingPack = {
 
 TreeSizeScalingPack.install();
 </script>
+<script>
+/* =========================================================================
+   VILLAGE OF LETTERS — BLOCK 41 (ULTRA-COMPACT & ZERO-LAG):
+   1) Shrinks #map-editor-panel on phones/touch layouts to 158px wide and
+      dynamically stops its bottom edge ABOVE the D-pad so no buttons get
+      blocked.
+   2) Adds a 1-tap [◀ Hide] button (collapses to a tiny 🛠️ chip while you
+      build) and a mobile [✏️ Draw / 🗑️ Erase] toggle.
+   3) Adds a compact Fullscreen Enter/Exit button cleanly below the minimap.
+   4) Zero Game.render / Game.update hooks and zero backdrop-filter blur
+      (0 FPS impact on laptops and phones).
+   ========================================================================= */
+const CompactMobileEditorPack = {
+    installed: false,
+    collapsed: false,
+    eraseMode: false,
+    pseudoFS: false,
+    _synthRC: false,
 
+    isPhoneLayout() {
+        const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        const small = window.innerWidth <= 1024 && window.innerHeight <= 640;
+        const hasMobileUI = !!(
+            document.querySelector('#mob-dpad, #mobile-controls, #mobile-act-btn, [id*="dpad"], [class*="dpad"]')
+        );
+        return coarse || small || hasMobileUI;
+    },
+
+    injectStyles() {
+        let st = document.getElementById('vl-compact-me-style');
+        if (!st) { st = document.createElement('style'); st.id = 'vl-compact-me-style'; document.head.appendChild(st); }
+        st.textContent = `
+            /* Compact Fullscreen toggle button (zero blur, gold RPG frame) */
+            #vl-fs-btn {
+                position: fixed;
+                top: 152px;
+                right: 10px;
+                z-index: 210;
+                width: 30px;
+                height: 30px;
+                border-radius: 8px;
+                border: 2px solid #eab308;
+                background: #141a26;
+                color: #fef08a;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                cursor: pointer;
+                padding: 0;
+                box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+                touch-action: manipulation;
+            }
+            #vl-fs-btn.is-fs { background: #164e32; border-color: #4ade80; color: #bbf7d0; }
+            #vl-fs-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+
+            /* iPhone Safari pseudo-fullscreen fallback */
+            html.vl-pseudo-fs, body.vl-pseudo-fs {
+                position: fixed !important;
+                inset: 0 !important;
+                width: 100vw !important;
+                height: 100dvh !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                overflow: hidden !important;
+                overscroll-behavior: none !important;
+            }
+
+            /* Collapsed state (keeps MapEditor.active intact while freeing 100% of view) */
+            #map-editor-panel.vl-me-hidden {
+                visibility: hidden !important;
+                pointer-events: none !important;
+            }
+
+            /* Tiny 1-row Hide + Draw/Erase bar inside editor */
+            #vl-me-bar {
+                display: none;
+                gap: 4px;
+                margin: 3px 0 5px 0;
+            }
+            body.vl-compact-me #vl-me-bar { display: flex; }
+            .vl-me-chip {
+                flex: 1;
+                padding: 3px 4px !important;
+                min-height: 20px !important;
+                border-radius: 5px !important;
+                border: 1.5px solid #b5893e !important;
+                background: #182030 !important;
+                color: #fef08a !important;
+                font-family: var(--font-px, monospace) !important;
+                font-size: 8px !important;
+                font-weight: 800 !important;
+                cursor: pointer;
+                white-space: nowrap;
+            }
+            .vl-me-chip.erase-on {
+                background: #991b1b !important;
+                border-color: #fca5a5 !important;
+                color: #fff !important;
+            }
+
+            /* Tiny floating pill when collapsed on phones */
+            #vl-me-pill {
+                position: fixed;
+                top: 46px;
+                left: 6px;
+                z-index: 160;
+                display: none;
+                align-items: center;
+                gap: 4px;
+                padding: 3px 5px;
+                border-radius: 8px;
+                border: 2px solid #eab308;
+                background: #141a26;
+                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.7);
+            }
+            .vl-pill-btn {
+                padding: 4px 7px;
+                border-radius: 6px;
+                border: 1.5px solid #9c7a38;
+                background: #1e2738;
+                color: #fef08a;
+                font-family: var(--font-px, monospace);
+                font-size: 9px;
+                font-weight: 800;
+                cursor: pointer;
+            }
+            .vl-pill-btn.erase-on { background: #991b1b; border-color: #fca5a5; color: #fff; }
+            .vl-pill-btn.x-btn { background: #451a1a; border-color: #f87171; color: #fecaca; padding: 4px 6px; }
+
+            /* ============================================================
+               ULTRA-COMPACT PHONE MAP EDITOR (NEVER BLOCKS VIEW OR D-PAD!)
+               ============================================================ */
+            body.vl-compact-me #map-editor-panel {
+                width: 160px !important;
+                min-width: 0 !important;
+                max-width: 34vw !important;
+                top: 46px !important;
+                left: 6px !important;
+                bottom: auto !important;
+                padding: 5px 6px !important;
+                border-width: 2px !important;
+                border-radius: 8px !important;
+                overflow-y: auto !important;
+                overflow-x: hidden !important;
+                -webkit-overflow-scrolling: touch;
+                box-sizing: border-box !important;
+            }
+            body.vl-compact-me #map-editor-panel .ed-sec {
+                font-size: 7.5px !important;
+                margin: 5px 0 2px !important;
+                padding: 0 !important;
+                line-height: 1.15 !important;
+                letter-spacing: 0 !important;
+            }
+            body.vl-compact-me #map-editor-panel .ed-grid {
+                display: grid !important;
+                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                gap: 3px !important;
+                margin-top: 2px !important;
+            }
+            body.vl-compact-me #map-editor-panel .ed-row {
+                gap: 3px !important;
+                margin-top: 2px !important;
+            }
+            body.vl-compact-me #map-editor-panel .ed-btn,
+            body.vl-compact-me #map-editor-panel button:not(.vl-me-chip) {
+                font-size: 8.2px !important;
+                padding: 3px 4px !important;
+                min-height: 21px !important;
+                height: auto !important;
+                line-height: 1.1 !important;
+                border-width: 1.5px !important;
+                border-radius: 5px !important;
+                box-sizing: border-box !important;
+                overflow: hidden !important;
+                text-overflow: ellipsis !important;
+            }
+            /* Hide verbose desktop LMB/RMB/WASD hint text on phones to save height */
+            body.vl-compact-me #map-editor-panel .ed-hint,
+            body.vl-compact-me #map-editor-panel p {
+                display: none !important;
+            }
+            body.vl-compact-me #map-editor-panel input[type="range"] {
+                height: 12px !important;
+                margin: 1px 0 !important;
+            }
+            body.vl-compact-me #map-editor-panel > div[style*="padding"] {
+                padding: 4px 5px !important;
+                margin-bottom: 4px !important;
+            }
+        `;
+    },
+
+    /* ---------------------------------------------------------------------
+       1. MEASURE BOTTOM-LEFT D-PAD SO EDITOR NEVER COVERS MOVEMENT BUTTONS
+       --------------------------------------------------------------------- */
+    fitEditorAboveDpad() {
+        const isPhone = this.isPhoneLayout();
+        document.body.classList.toggle('vl-compact-me', isPhone);
+
+        const panel = document.getElementById('map-editor-panel');
+        if (!panel) return;
+        if (!isPhone) {
+            panel.style.removeProperty('max-height');
+            return;
+        }
+
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        let dpadTop = vh - 138; // Safe default if D-pad isn't mounted yet
+
+        // Find the highest bottom-left touch control (D-pad / arrows) outside the editor
+        const els = document.querySelectorAll('#mob-dpad, [id*="dpad"], [class*="dpad"], button');
+        for (let i = 0; i < els.length; i++) {
+            const el = els[i];
+            if (panel.contains(el) || el.id === 'vl-fs-btn' || el.closest('#vl-me-pill')) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 18 || r.height < 18) continue;
+            if (r.left < vw * 0.34 && r.bottom > vh * 0.70 && r.top > vh * 0.40) {
+                if (r.top < dpadTop) dpadTop = r.top;
+            }
+        }
+
+        const safeMaxH = Math.max(105, Math.floor(dpadTop - 46 - 8));
+        panel.style.setProperty('max-height', `${safeMaxH}px`, 'important');
+    },
+
+    /* ---------------------------------------------------------------------
+       2. EDITOR COLLAPSE / DRAW-ERASE SYNC (ZERO POLLING / ZERO OBSERVERS)
+       --------------------------------------------------------------------- */
+    isEditorOpen() {
+        const panel = document.getElementById('map-editor-panel');
+        if (!panel) return false;
+        if (window.MapEditor && typeof MapEditor.active === 'boolean') return MapEditor.active;
+        return window.getComputedStyle(panel).display !== 'none';
+    },
+
+    syncEditorUI() {
+        const panel = document.getElementById('map-editor-panel');
+        const pill  = document.getElementById('vl-me-pill');
+        const open  = this.isEditorOpen();
+
+        if (!open) {
+            this.collapsed = false;
+            this.eraseMode = false;
+        }
+        if (panel) panel.classList.toggle('vl-me-hidden', open && this.collapsed);
+        if (pill)  pill.style.display = (open && this.collapsed) ? 'flex' : 'none';
+
+        const b1 = document.getElementById('vl-me-erase');
+        const b2 = document.getElementById('vl-pill-erase');
+        if (b1) { b1.classList.toggle('erase-on', this.eraseMode); b1.textContent = this.eraseMode ? '🗑️ Erase' : '✏️ Draw'; }
+        if (b2) { b2.classList.toggle('erase-on', this.eraseMode); b2.textContent = this.eraseMode ? '🗑️ ERASE' : '✏️ DRAW'; }
+    },
+
+    mountEditorControls() {
+        const panel = document.getElementById('map-editor-panel');
+        if (!panel) return;
+
+        if (!document.getElementById('vl-me-bar')) {
+            const bar = document.createElement('div');
+            bar.id = 'vl-me-bar';
+            bar.innerHTML = `
+                <button type="button" class="vl-me-chip" id="vl-me-hide">◀ Hide</button>
+                <button type="button" class="vl-me-chip" id="vl-me-erase">✏️ Draw</button>
+            `;
+            const first = panel.firstElementChild;
+            if (first && first.nextSibling) panel.insertBefore(bar, first.nextSibling);
+            else panel.prepend(bar);
+
+            bar.querySelector('#vl-me-hide').addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.collapsed = true;
+                this.syncEditorUI();
+            });
+            bar.querySelector('#vl-me-erase').addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.eraseMode = !this.eraseMode;
+                this.syncEditorUI();
+            });
+        }
+
+        if (!document.getElementById('vl-me-pill')) {
+            const pill = document.createElement('div');
+            pill.id = 'vl-me-pill';
+            pill.innerHTML = `
+                <button type="button" class="vl-pill-btn" id="vl-pill-open">🛠️ EDIT</button>
+                <button type="button" class="vl-pill-btn" id="vl-pill-erase">✏️ DRAW</button>
+                <button type="button" class="vl-pill-btn x-btn" id="vl-pill-close">✕</button>
+            `;
+            document.body.appendChild(pill);
+
+            pill.querySelector('#vl-pill-open').addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.collapsed = false;
+                this.fitEditorAboveDpad();
+                this.syncEditorUI();
+            });
+            pill.querySelector('#vl-pill-erase').addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.eraseMode = !this.eraseMode;
+                this.syncEditorUI();
+            });
+            pill.querySelector('#vl-pill-close').addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.collapsed = false;
+                this.eraseMode = false;
+                if (window.MapEditor && typeof MapEditor.toggle === 'function' && MapEditor.active) {
+                    MapEditor.toggle();
+                } else {
+                    panel.style.display = 'none';
+                }
+                this.syncEditorUI();
+            });
+        }
+
+        // Convert left tap into right-click erase when mobile Erase mode is ON
+        const cvs = document.getElementById('world-canvas');
+        if (cvs && !cvs._vlEraseBound) {
+            cvs._vlEraseBound = true;
+            cvs.addEventListener('mousedown', (e) => {
+                if (this._synthRC || !this.eraseMode || !this.isEditorOpen() || e.button !== 0) return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                this._synthRC = true;
+                try {
+                    cvs.dispatchEvent(new MouseEvent('mousedown', {
+                        bubbles: true, cancelable: true, view: window,
+                        button: 2, buttons: 2,
+                        clientX: e.clientX, clientY: e.clientY
+                    }));
+                } finally {
+                    this._synthRC = false;
+                }
+            }, true);
+        }
+
+        // Hook MapEditor.toggle if available (zero polling!)
+        if (window.MapEditor && typeof MapEditor.toggle === 'function' && !MapEditor._vlHooked) {
+            MapEditor._vlHooked = true;
+            const origToggle = MapEditor.toggle.bind(MapEditor);
+            MapEditor.toggle = (...args) => {
+                const res = origToggle(...args);
+                this.fitEditorAboveDpad();
+                this.syncEditorUI();
+                return res;
+            };
+        }
+    },
+
+    /* ---------------------------------------------------------------------
+       3. COMPACT FULLSCREEN BUTTON (DOCKED CLEANLY UNDER THE MINIMAP)
+       --------------------------------------------------------------------- */
+    isNativeFS() {
+        return !!(document.fullscreenElement || document.webkitFullscreenElement ||
+            document.mozFullScreenElement || document.msFullscreenElement);
+    },
+
+    isFullscreen() {
+        return this.isNativeFS() || this.pseudoFS;
+    },
+
+    async toggleFullscreen() {
+        const root = document.documentElement;
+        if (this.isFullscreen()) {
+            try {
+                if (document.exitFullscreen) await document.exitFullscreen();
+                else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+                else if (document.mozCancelFullScreen) document.mozCancelFullScreen();
+                else if (document.msExitFullscreen) document.msExitFullscreen();
+            } catch (e) {}
+            this.pseudoFS = false;
+            document.documentElement.classList.remove('vl-pseudo-fs');
+            document.body.classList.remove('vl-pseudo-fs');
+        } else {
+            let ok = false;
+            try {
+                if (root.requestFullscreen) {
+                    await root.requestFullscreen({ navigationUI: 'hide' }).catch(() => root.requestFullscreen());
+                    ok = true;
+                } else if (root.webkitRequestFullscreen) {
+                    root.webkitRequestFullscreen();
+                    ok = true;
+                }
+            } catch (e) { ok = false; }
+
+            if (!ok) {
+                this.pseudoFS = true;
+                document.documentElement.classList.add('vl-pseudo-fs');
+                document.body.classList.add('vl-pseudo-fs');
+                setTimeout(() => window.scrollTo(0, 1), 60);
+            }
+        }
+        this.syncFullscreenUI();
+        setTimeout(() => {
+            window.dispatchEvent(new Event('resize'));
+            this.layoutAll();
+        }, 120);
+    },
+
+    syncFullscreenUI() {
+        const btn = document.getElementById('vl-fs-btn');
+        if (!btn) return;
+        const on = this.isFullscreen();
+        btn.classList.toggle('is-fs', on);
+        btn.title = on ? 'Exit Fullscreen' : 'Fullscreen';
+        btn.innerHTML = on
+            ? `<svg viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>`
+            : `<svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>`;
+    },
+
+    positionFullscreenButton() {
+        const btn = document.getElementById('vl-fs-btn');
+        if (!btn) return;
+        const mm = document.getElementById('minimap-canvas') ||
+            document.getElementById('minimap') ||
+            document.querySelector('[id*="minimap"]');
+        if (mm) {
+            const r = mm.getBoundingClientRect();
+            if (r.width > 30 && r.height > 30) {
+                btn.style.top = `${Math.round(r.bottom + 6)}px`;
+                btn.style.right = `${Math.max(8, Math.round(window.innerWidth - r.right))}px`;
+                return;
+            }
+        }
+        btn.style.top = '50px';
+        btn.style.right = '10px';
+    },
+
+    mountFullscreenButton() {
+        if (!document.getElementById('vl-fs-btn')) {
+            const btn = document.createElement('button');
+            btn.id = 'vl-fs-btn';
+            btn.type = 'button';
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.toggleFullscreen();
+            });
+            document.body.appendChild(btn);
+        }
+        this.syncFullscreenUI();
+        this.positionFullscreenButton();
+    },
+
+    layoutAll() {
+        this.fitEditorAboveDpad();
+        this.positionFullscreenButton();
+        this.syncEditorUI();
+    },
+
+    install() {
+        if (this.installed) return;
+        this.installed = true;
+
+        this.injectStyles();
+        this.mountFullscreenButton();
+        this.mountEditorControls();
+        this.layoutAll();
+
+        const onFS = () => {
+            this.syncFullscreenUI();
+            setTimeout(() => { window.dispatchEvent(new Event('resize')); this.layoutAll(); }, 120);
+        };
+        document.addEventListener('fullscreenchange', onFS);
+        document.addEventListener('webkitfullscreenchange', onFS);
+        window.addEventListener('resize', () => this.layoutAll());
+        window.addEventListener('orientationchange', () => setTimeout(() => this.layoutAll(), 220));
+
+        // Sync editor visibility on clicks (catches opening/closing via burger menu with 0 polling)
+        document.addEventListener('click', () => {
+            setTimeout(() => {
+                this.fitEditorAboveDpad();
+                this.syncEditorUI();
+            }, 30);
+        });
+
+        setTimeout(() => {
+            this.mountEditorControls();
+            this.layoutAll();
+        }, 450);
+    }
+};
+
+CompactMobileEditorPack.install();
+</script>
 </body>
 </html>
